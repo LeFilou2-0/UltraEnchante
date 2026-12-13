@@ -15,6 +15,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -160,8 +161,16 @@ public final class ModEnchantments {
 
         int thunderstrike = getLevel(level, weapon, THUNDERSTRIKE);
         if (thunderstrike > 0 && level.getRandom().nextFloat() < 0.1f * thunderstrike) {
-            LightningBolt lightning = EntityType.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
-            if (lightning != null) {
+            ResourceKey<EntityType<?>> lightningKey = ResourceKey.create(
+                    Registries.ENTITY_TYPE,
+                    Identifier.fromNamespaceAndPath("minecraft", "lightning_bolt")
+            );
+            EntityType<?> lightningType = level.registryAccess()
+                    .lookupOrThrow(Registries.ENTITY_TYPE)
+                    .getOrThrow(lightningKey)
+                    .value();
+            Entity createdLightning = lightningType.create(level, EntitySpawnReason.TRIGGERED);
+            if (createdLightning instanceof LightningBolt lightning) {
                 lightning.setPos(target.getX(), target.getY(), target.getZ());
                 lightning.setCause(attacker);
                 level.addFreshEntity(lightning);

@@ -12,7 +12,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -20,6 +23,8 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+
+import java.util.List;
 
 public final class ModEnchantments {
     public static final ResourceKey<Enchantment> LIFESTEAL = key("lifesteal");
@@ -97,7 +102,7 @@ public final class ModEnchantments {
     }
 
     private static void applyMeleeEffects(ServerPlayer attacker, LivingEntity target, float damageTaken) {
-        ServerLevel level = attacker.serverLevel();
+        ServerLevel level = (ServerLevel) attacker.level();
         ItemStack weapon = attacker.getMainHandItem();
 
         int lifesteal = getLevel(level, weapon, LIFESTEAL);
@@ -132,7 +137,6 @@ public final class ModEnchantments {
             target.push(attacker.getLookAngle().x * 0.45 * graviton,
                     0.4 * graviton,
                     attacker.getLookAngle().z * 0.45 * graviton);
-            target.hurtMarked = true;
         }
 
         int berserker = getLevel(level, weapon, BERSERKER);
@@ -150,13 +154,18 @@ public final class ModEnchantments {
         }
 
         int soulrend = getLevel(level, weapon, SOULREND);
-        if (soulrend > 0 && (target.getType().is(net.minecraft.tags.EntityTypeTags.UNDEAD) || target instanceof Player)) {
+        if (soulrend > 0 && (target.getType().builtInRegistryHolder().is(net.minecraft.tags.EntityTypeTags.UNDEAD) || target instanceof Player)) {
             target.hurt(level.damageSources().magic(), 1.5f * soulrend);
         }
 
         int thunderstrike = getLevel(level, weapon, THUNDERSTRIKE);
         if (thunderstrike > 0 && level.getRandom().nextFloat() < 0.1f * thunderstrike) {
-            level.strikeLightning(target);
+            LightningBolt lightning = EntityType.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);
+            if (lightning != null) {
+                lightning.setPos(target.getX(), target.getY(), target.getZ());
+                lightning.setCause(attacker);
+                level.addFreshEntity(lightning);
+            }
         }
     }
 
@@ -168,8 +177,8 @@ public final class ModEnchantments {
         }
 
         if (source.is(net.minecraft.world.damagesource.DamageTypes.WITHER)) {
-            for (ItemStack armor : entity.getArmorSlots()) {
-                if (getLevel(entity.level(), armor, WITHER_PROOF) > 0) {
+            for (EquipmentSlot slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+                if (getLevel(entity.level(), entity.getItemBySlot(slot), WITHER_PROOF) > 0) {
                     return false;
                 }
             }
@@ -185,8 +194,8 @@ public final class ModEnchantments {
     }
 
     private static void applyPassiveEffects(ServerLevel level, ServerPlayer player) {
-        ItemStack chest = player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
-        ItemStack boots = player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET);
+        ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
+        ItemStack boots = player.getItemBySlot(EquipmentSlot.FEET);
 
         applyEffect(player, MobEffects.SPEED, getLevel(level, boots, SPEED_BOOST));
         applyEffect(player, MobEffects.JUMP_BOOST, getLevel(level, boots, SPRING));
@@ -217,7 +226,7 @@ public final class ModEnchantments {
     private static void attractNearbyItems(ServerLevel level, ServerPlayer player, double radius) {
         AABB bounds = player.getBoundingBox().inflate(radius);
         for (net.minecraft.world.entity.item.ItemEntity item : level.getEntitiesOfClass(
-                net.minecraft.world.entity.item.ItemEntity.class, bounds, Entity::isAlive)) {
+                net.minecraft.world.entity.item.ItemEntity.class, bounds, candidate -> candidate.isAlive())) {
             if (item.getOwner() != null && !player.getUUID().equals(item.getOwner())) {
                 continue;
             }
@@ -228,7 +237,6 @@ public final class ModEnchantments {
             }
 
             item.setDeltaMovement(item.getDeltaMovement().add(direction.normalize().scale(0.08)));
-            item.hurtMarked = true;
         }
     }
 }

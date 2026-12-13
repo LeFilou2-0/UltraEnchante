@@ -6,7 +6,7 @@
   "description": "Adds 40+ powerful custom enchantments to Minecraft!",
   "authors": ["UltraEnchants Team"],
   "contact": {
-    "sources": "https://github.com/ultraenchants/ultraenchants"
+    "sources": "https://github.com/LeFilou2-0/UltraEnchante"
   },
   "license": "MIT",
   "environment": "*",
@@ -14,7 +14,6 @@
     "main": ["com.ultraenchants.UltraEnchantsMain"],
     "fabric-datagen": ["com.ultraenchants.UltraEnchantsDatagen"]
   },
-  "mixins": ["ultraenchants.mixins.json"],
   "depends": {
     "fabricloader": ">=0.20.1",
     "fabric-api": "*",

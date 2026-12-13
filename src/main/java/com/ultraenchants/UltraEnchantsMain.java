@@ -12,9 +12,7 @@ public class UltraEnchantsMain implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        LOGGER.info("[UltraEnchants] Chargement de 40+ enchantements custom...");
-        ModEnchantments.registerAll();
         ModEnchantments.registerEvents();
-        LOGGER.info("[UltraEnchants] Enchantements chargés avec succès !");
+        LOGGER.info("[UltraEnchants] Mod initialisé pour Minecraft 26.4.");
     }
 }

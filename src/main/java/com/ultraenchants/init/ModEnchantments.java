@@ -25,6 +25,8 @@ import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.CropBlock;
@@ -32,6 +34,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.entity.item.ItemEntity;
 
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -102,6 +105,7 @@ public final class ModEnchantments {
         ServerLivingEntityEvents.AFTER_DAMAGE.register(ModEnchantments::afterDamage);
         ServerTickEvents.END_LEVEL_TICK.register(ModEnchantments::onLevelTick);
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(ModEnchantments::allowDamage);
+        ServerLivingEntityEvents.ALLOW_DEATH.register(ModEnchantments::allowDeath);
         PlayerBlockBreakEvents.AFTER.register(ModEnchantments::afterBlockBreak);
     }
 
@@ -251,9 +255,19 @@ public final class ModEnchantments {
     }
 
     private static boolean allowDamage(LivingEntity entity, DamageSource source, float amount) {
+        if (source.getEntity() instanceof LivingEntity attacker && attacker != entity) {
+            for (EquipmentSlot slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+                int reflect = getLevel(entity.level(), entity.getItemBySlot(slot), REFLECT);
+                if (reflect > 0 && entity.getRandom().nextFloat() < 0.15f * reflect) {
+                    attacker.hurt(entity.level().damageSources().magic(), amount * 0.5f);
+                    return false;
+                }
+            }
+        }
+
         if (source.is(net.minecraft.world.damagesource.DamageTypes.FALL)
                 && entity instanceof Player player
-                && getLevel(player.level(), player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET), ANTI_GRAVITY) > 0) {
+                && getLevel(player.level(), player.getItemBySlot(EquipmentSlot.FEET), ANTI_GRAVITY) > 0) {
             return false;
         }
 
@@ -266,6 +280,25 @@ public final class ModEnchantments {
         }
 
         return true;
+    }
+
+    private static boolean allowDeath(LivingEntity entity, DamageSource source, float damageAmount) {
+        ItemStack chest = entity.getItemBySlot(EquipmentSlot.CHEST);
+        int undying = getLevel(entity.level(), chest, UNDYING_PLUS);
+        if (undying <= 0) {
+            return true;
+        }
+
+        chest.shrink(1);
+        entity.setHealth(Math.min(entity.getMaxHealth(), 2.0f + 4.0f * undying));
+        entity.removeAllEffects();
+        entity.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 900, undying));
+        entity.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100, undying));
+        if (undying >= 3) {
+            entity.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 200));
+            entity.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 200, 1));
+        }
+        return false;
     }
 
     private static void onLevelTick(ServerLevel level) {
@@ -338,13 +371,45 @@ public final class ModEnchantments {
         }
 
         int veinminer = getLevel(serverLevel, tool, VEINMINER);
-        if (veinminer > 0 && !state.hasBlockEntity()) {
-            breakConnectedBlocks(serverLevel, serverPlayer, tool, pos, state, 8 * veinminer, false);
+        int titanPick = getLevel(serverLevel, tool, TITAN_PICK);
+        int miningLimit = 8 * veinminer + 8 * titanPick;
+        if (miningLimit > 0 && !state.hasBlockEntity()) {
+            breakConnectedBlocks(serverLevel, serverPlayer, tool, pos, state, miningLimit, false);
         }
 
         int lumber = getLevel(serverLevel, tool, LUMBER);
         if (lumber > 0 && state.is(BlockTags.LOGS)) {
             breakConnectedBlocks(serverLevel, serverPlayer, tool, pos, state, 32 * lumber, true);
+        }
+
+        int smelting = getLevel(serverLevel, tool, SMELTING);
+        if (smelting > 0) {
+            smeltNearbyDrops(serverLevel, pos);
+        }
+
+        int explosiveMine = getLevel(serverLevel, tool, EXPLOSIVE_MINE);
+        if (explosiveMine > 0) {
+            serverLevel.explode(serverPlayer, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
+                    1.0f + 0.5f * explosiveMine, false, Level.ExplosionInteraction.NONE);
+        }
+    }
+
+    private static void smeltNearbyDrops(ServerLevel level, BlockPos pos) {
+        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(1.0),
+                item -> item.isAlive())) {
+            ItemStack input = drop.getItem();
+            var inputRecipe = new SingleRecipeInput(input);
+            var recipe = level.recipeAccess().getRecipeFor(RecipeType.SMELTING, inputRecipe, level);
+            if (recipe.isEmpty()) {
+                continue;
+            }
+
+            ItemStack output = recipe.get().value().assemble(inputRecipe);
+            int outputCount = output.getCount() * input.getCount();
+            if (!output.isEmpty() && outputCount <= output.getMaxStackSize()) {
+                output.setCount(outputCount);
+                drop.setItem(output);
+            }
         }
     }
 

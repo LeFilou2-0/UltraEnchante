@@ -9,7 +9,6 @@
     "sources": "https://github.com/ultraenchants/ultraenchants"
   },
   "license": "MIT",
-  "icon": "assets/ultraenchants/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": ["com.ultraenchants.UltraEnchantsMain"],
@@ -17,8 +16,9 @@
   },
   "mixins": ["ultraenchants.mixins.json"],
   "depends": {
-    "fabricloader": ">=0.15.0",
+    "fabricloader": ">=0.20.1",
     "fabric-api": "*",
-    "minecraft": "~1.20.4"
+    "minecraft": "~26.4",
+    "java": ">=25"
   }
 }

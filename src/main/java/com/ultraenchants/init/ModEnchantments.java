@@ -37,12 +37,23 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.item.ItemEntity;
 
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.UUID;
 
 public final class ModEnchantments {
+    private record BreakKey(ResourceKey<Level> dimension, BlockPos pos) {
+    }
+
+    private record PreBreakSnapshot(Set<UUID> itemIds, long gameTime) {
+    }
+
+    private static final Map<BreakKey, PreBreakSnapshot> PRE_BREAK_ITEMS = new HashMap<>();
+
     public static final ResourceKey<Enchantment> LIFESTEAL = key("lifesteal");
     public static final ResourceKey<Enchantment> THUNDERSTRIKE = key("thunderstrike");
     public static final ResourceKey<Enchantment> SOULREND = key("soulrend");
@@ -106,6 +117,22 @@ public final class ModEnchantments {
         ServerTickEvents.END_LEVEL_TICK.register(ModEnchantments::onLevelTick);
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(ModEnchantments::allowDamage);
         ServerLivingEntityEvents.ALLOW_DEATH.register(ModEnchantments::allowDeath);
+        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> {
+            if (level instanceof ServerLevel serverLevel) {
+                PRE_BREAK_ITEMS.entrySet().removeIf(entry ->
+                        entry.getKey().dimension().equals(serverLevel.dimension())
+                                && serverLevel.getGameTime() - entry.getValue().gameTime() > 2);
+
+                Set<UUID> itemIds = new HashSet<>();
+                for (ItemEntity item : serverLevel.getEntitiesOfClass(
+                        ItemEntity.class, new AABB(pos).inflate(0.25), ItemEntity::isAlive)) {
+                    itemIds.add(item.getUUID());
+                }
+                PRE_BREAK_ITEMS.put(new BreakKey(serverLevel.dimension(), pos.immutable()),
+                        new PreBreakSnapshot(itemIds, serverLevel.getGameTime()));
+            }
+            return true;
+        });
         PlayerBlockBreakEvents.AFTER.register(ModEnchantments::afterBlockBreak);
     }
 
@@ -291,7 +318,6 @@ public final class ModEnchantments {
 
         chest.shrink(1);
         entity.setHealth(Math.min(entity.getMaxHealth(), 2.0f + 4.0f * undying));
-        entity.removeAllEffects();
         entity.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 900, undying));
         entity.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100, undying));
         if (undying >= 3) {
@@ -395,8 +421,13 @@ public final class ModEnchantments {
     }
 
     private static void smeltNearbyDrops(ServerLevel level, BlockPos pos) {
-        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(1.0),
-                item -> item.isAlive())) {
+        PreBreakSnapshot snapshot = PRE_BREAK_ITEMS.remove(new BreakKey(level.dimension(), pos));
+        if (snapshot == null) {
+            return;
+        }
+
+        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(0.25),
+                item -> item.isAlive() && !snapshot.itemIds().contains(item.getUUID()))) {
             ItemStack input = drop.getItem();
             var inputRecipe = new SingleRecipeInput(input);
             var recipe = level.recipeAccess().getRecipeFor(RecipeType.SMELTING, inputRecipe, level);
@@ -434,6 +465,11 @@ public final class ModEnchantments {
                 boolean connected = neighborState.getBlock() == originState.getBlock()
                         || includeLeaves && neighborState.is(BlockTags.LEAVES);
                 if (!connected || neighborState.hasBlockEntity() || !player.mayBuild()) {
+                    continue;
+                }
+
+                if (!PlayerBlockBreakEvents.BEFORE.invoker().beforeBlockBreak(
+                        level, player, neighbor, neighborState, level.getBlockEntity(neighbor))) {
                     continue;
                 }
 

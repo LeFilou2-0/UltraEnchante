@@ -3,7 +3,7 @@
   "id": "ultraenchants",
   "version": "${version}",
   "name": "UltraEnchants",
-  "description": "Adds 40+ powerful custom enchantments to Minecraft!",
+  "description": "Adds 40 custom enchantment definitions to Minecraft 26.4.",
   "authors": ["UltraEnchants Team"],
   "contact": {
     "sources": "https://github.com/LeFilou2-0/UltraEnchante"

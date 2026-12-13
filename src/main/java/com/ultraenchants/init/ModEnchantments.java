@@ -3,6 +3,9 @@ package com.ultraenchants.init;
 import com.ultraenchants.UltraEnchantsMain;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.Identifier;
@@ -10,22 +13,31 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.phys.AABB;
 
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Queue;
+import java.util.Set;
 
 public final class ModEnchantments {
     public static final ResourceKey<Enchantment> LIFESTEAL = key("lifesteal");
@@ -90,6 +102,7 @@ public final class ModEnchantments {
         ServerLivingEntityEvents.AFTER_DAMAGE.register(ModEnchantments::afterDamage);
         ServerTickEvents.END_LEVEL_TICK.register(ModEnchantments::onLevelTick);
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(ModEnchantments::allowDamage);
+        PlayerBlockBreakEvents.AFTER.register(ModEnchantments::afterBlockBreak);
     }
 
     private static void afterDamage(LivingEntity target, DamageSource source, float baseDamage, float damageTaken, boolean blocked) {
@@ -99,6 +112,9 @@ public final class ModEnchantments {
 
         if (source.getEntity() instanceof ServerPlayer attacker && source.getDirectEntity() == attacker) {
             applyMeleeEffects(attacker, target, damageTaken);
+        } else if (source.getEntity() instanceof ServerPlayer shooter
+                && source.getDirectEntity() instanceof AbstractArrow arrow) {
+            applyProjectileEffects(shooter, arrow, target);
         }
     }
 
@@ -161,20 +177,76 @@ public final class ModEnchantments {
 
         int thunderstrike = getLevel(level, weapon, THUNDERSTRIKE);
         if (thunderstrike > 0 && level.getRandom().nextFloat() < 0.1f * thunderstrike) {
-            ResourceKey<EntityType<?>> lightningKey = ResourceKey.create(
-                    Registries.ENTITY_TYPE,
-                    Identifier.fromNamespaceAndPath("minecraft", "lightning_bolt")
-            );
-            EntityType<?> lightningType = level.registryAccess()
-                    .lookupOrThrow(Registries.ENTITY_TYPE)
-                    .getOrThrow(lightningKey)
-                    .value();
-            Entity createdLightning = lightningType.create(level, EntitySpawnReason.TRIGGERED);
-            if (createdLightning instanceof LightningBolt lightning) {
-                lightning.setPos(target.getX(), target.getY(), target.getZ());
-                lightning.setCause(attacker);
-                level.addFreshEntity(lightning);
+            spawnLightning(level, target, attacker);
+        }
+    }
+
+    private static void applyProjectileEffects(ServerPlayer shooter, AbstractArrow arrow, LivingEntity target) {
+        ItemStack weapon = arrow.getWeaponItem();
+        if (weapon == null || weapon.isEmpty()) {
+            return;
+        }
+
+        ServerLevel level = (ServerLevel) shooter.level();
+
+        int explosive = getLevel(level, weapon, EXPLOSIVE_ARROW);
+        if (explosive > 0) {
+            level.explode(arrow, target.getX(), target.getY(), target.getZ(),
+                    1.5f + 0.5f * explosive, false, Level.ExplosionInteraction.NONE);
+        }
+
+        int wither = getLevel(level, weapon, WITHER_ARROW);
+        if (wither > 0) {
+            target.addEffect(new MobEffectInstance(MobEffects.WITHER, 100 * wither, 1));
+        }
+
+        int ice = getLevel(level, weapon, ICESHOT);
+        if (ice > 0) {
+            target.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 60 * ice, 2 + ice));
+            target.addEffect(new MobEffectInstance(MobEffects.MINING_FATIGUE, 60 * ice, 0));
+            level.sendParticles(ParticleTypes.SNOWFLAKE, target.getX(), target.getY() + 1, target.getZ(),
+                    20, 0.5, 0.5, 0.5, 0.1);
+        }
+
+        int sniper = getLevel(level, weapon, SNIPER);
+        if (sniper > 0) {
+            double distance = shooter.distanceTo(target);
+            if (distance > 10) {
+                target.hurt(level.damageSources().magic(), (float) (distance * 0.05 * sniper));
             }
+        }
+
+        int chain = getLevel(level, weapon, CHAIN_LIGHTNING);
+        if (chain > 0) {
+            int hitCount = 0;
+            for (LivingEntity nearby : level.getEntitiesOfClass(
+                    LivingEntity.class,
+                    target.getBoundingBox().inflate(6 + 2.0 * chain),
+                    entity -> entity != target && entity != shooter && entity.isAlive() && !entity.isAlliedTo(shooter))) {
+                nearby.hurt(level.damageSources().magic(), 3 * chain);
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
+                        nearby.getX(), nearby.getY() + 1, nearby.getZ(), 8, 0.3, 0.5, 0.3, 0.2);
+                if (++hitCount >= 3 * chain) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void spawnLightning(ServerLevel level, LivingEntity target, ServerPlayer cause) {
+        ResourceKey<EntityType<?>> lightningKey = ResourceKey.create(
+                Registries.ENTITY_TYPE,
+                Identifier.fromNamespaceAndPath("minecraft", "lightning_bolt")
+        );
+        EntityType<?> lightningType = level.registryAccess()
+                .lookupOrThrow(Registries.ENTITY_TYPE)
+                .getOrThrow(lightningKey)
+                .value();
+        Entity createdLightning = lightningType.create(level, EntitySpawnReason.TRIGGERED);
+        if (createdLightning instanceof LightningBolt lightning) {
+            lightning.setPos(target.getX(), target.getY(), target.getZ());
+            lightning.setCause(cause);
+            level.addFreshEntity(lightning);
         }
     }
 
@@ -197,8 +269,118 @@ public final class ModEnchantments {
     }
 
     private static void onLevelTick(ServerLevel level) {
+        Set<AbstractArrow> homingArrows = new HashSet<>();
         for (ServerPlayer player : level.players()) {
             applyPassiveEffects(level, player);
+            homingArrows.addAll(level.getEntitiesOfClass(
+                    AbstractArrow.class,
+                    player.getBoundingBox().inflate(32),
+                    arrow -> arrow.isAlive() && arrow.getOwner() == player
+            ));
+        }
+
+        for (AbstractArrow arrow : homingArrows) {
+            steerArrow(level, arrow);
+        }
+    }
+
+    private static void steerArrow(ServerLevel level, AbstractArrow arrow) {
+        if (!(arrow.getOwner() instanceof ServerPlayer shooter) || arrow.getWeaponItem() == null) {
+            return;
+        }
+
+        int homing = getLevel(level, arrow.getWeaponItem(), HOMING);
+        if (homing <= 0) {
+            return;
+        }
+
+        double radius = Math.min(8.0 * homing, 24.0);
+        LivingEntity nearest = level.getEntitiesOfClass(
+                        LivingEntity.class,
+                        arrow.getBoundingBox().inflate(radius),
+                        entity -> entity != shooter && entity.isAlive() && !entity.isAlliedTo(shooter))
+                .stream()
+                .min((first, second) -> Double.compare(first.distanceToSqr(arrow), second.distanceToSqr(arrow)))
+                .orElse(null);
+        if (nearest == null) {
+            return;
+        }
+
+        var velocity = arrow.getDeltaMovement();
+        double speed = velocity.length();
+        if (speed == 0) {
+            return;
+        }
+
+        var direction = nearest.position().add(0, nearest.getBbHeight() * 0.5, 0)
+                .subtract(arrow.position())
+                .normalize();
+        arrow.setDeltaMovement(velocity.add(direction.scale(0.05 * homing)).normalize().scale(speed));
+    }
+
+    private static void afterBlockBreak(Level level, Player player, BlockPos pos, BlockState state,
+                                        net.minecraft.world.level.block.entity.BlockEntity blockEntity) {
+        if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer)
+                || player.getAbilities().instabuild) {
+            return;
+        }
+
+        ItemStack tool = player.getMainHandItem();
+        int magnet = getLevel(serverLevel, tool, MAGNETIC_PICK);
+        if (magnet > 0) {
+            attractNearbyItems(serverLevel, serverPlayer, Math.min(4.0 * magnet, 16.0));
+        }
+
+        int replant = getLevel(serverLevel, tool, REPLANT);
+        if (replant > 0 && state.getBlock() instanceof CropBlock crop && crop.isMaxAge(state)
+                && serverLevel.getBlockState(pos.below()).is(Blocks.FARMLAND)) {
+            serverLevel.setBlock(pos, crop.getStateForAge(0), 3);
+        }
+
+        int veinminer = getLevel(serverLevel, tool, VEINMINER);
+        if (veinminer > 0 && !state.hasBlockEntity()) {
+            breakConnectedBlocks(serverLevel, serverPlayer, tool, pos, state, 8 * veinminer, false);
+        }
+
+        int lumber = getLevel(serverLevel, tool, LUMBER);
+        if (lumber > 0 && state.is(BlockTags.LOGS)) {
+            breakConnectedBlocks(serverLevel, serverPlayer, tool, pos, state, 32 * lumber, true);
+        }
+    }
+
+    private static void breakConnectedBlocks(ServerLevel level, ServerPlayer player, ItemStack tool,
+                                             BlockPos origin, BlockState originState, int blockLimit,
+                                             boolean includeLeaves) {
+        Queue<BlockPos> queue = new ArrayDeque<>();
+        Set<BlockPos> visited = new HashSet<>();
+        queue.add(origin);
+        visited.add(origin);
+        int broken = 0;
+
+        while (!queue.isEmpty() && broken < blockLimit && !tool.isEmpty()) {
+            BlockPos current = queue.remove();
+            for (Direction direction : Direction.values()) {
+                BlockPos neighbor = current.relative(direction);
+                if (!visited.add(neighbor) || !level.hasChunkAt(neighbor)) {
+                    continue;
+                }
+
+                BlockState neighborState = level.getBlockState(neighbor);
+                boolean connected = neighborState.getBlock() == originState.getBlock()
+                        || includeLeaves && neighborState.is(BlockTags.LEAVES);
+                if (!connected || neighborState.hasBlockEntity() || !player.mayBuild()) {
+                    continue;
+                }
+
+                if (level.destroyBlock(neighbor, true, player)) {
+                    tool.hurtAndBreak(1, player, EquipmentSlot.MAINHAND);
+                    queue.add(neighbor.immutable());
+                    broken++;
+                    if (broken >= blockLimit || tool.isEmpty()) {
+                        break;
+                    }
+                }
+            }
         }
     }
 
